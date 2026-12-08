@@ -32,7 +32,7 @@
 <body>
 <div class="wrap">
   <h1 id="tit">Leer código de barras</h1>
-  <p class="sub">Centre el código dentro del recuadro</p>
+  <p class="sub">Centre el código dentro del recuadro · toque la imagen para enfocar</p>
   <div class="cam"><div id="reader"></div><div class="reticle"><i></i></div><div class="msg" id="msg">📷 Abriendo cámara…</div></div>
   <div id="ok" class="ok hidden"></div>
   <label for="code">¿No lee? Digite el código</label>
@@ -76,14 +76,39 @@ document.getElementById('back').onclick = function () {
   window.close();
 };
 
+/* Enfoque continuo + un poco de zoom: permite alejar el teléfono y que el código quede nítido. */
+function ajustarCamara() {
+  var caps = {};
+  try { caps = qr.getRunningTrackCapabilities() || {}; } catch (e) {}
+  var adv = {};
+  if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) adv.focusMode = 'continuous';
+  if (caps.zoom && caps.zoom.max >= 1.5) adv.zoom = Math.min(2, caps.zoom.max);
+  if (Object.keys(adv).length) qr.applyVideoConstraints({ advanced: [adv] }).catch(function () {});
+}
+/* Tocar la imagen fuerza un nuevo enfoque. */
+document.querySelector('.cam').addEventListener('click', function () {
+  if (!qr || !qr.isScanning) return;
+  var caps = {}; try { caps = qr.getRunningTrackCapabilities() || {}; } catch (e) {}
+  if (caps.focusMode && caps.focusMode.indexOf('single-shot') >= 0) {
+    qr.applyVideoConstraints({ advanced: [{ focusMode: 'single-shot' }] })
+      .then(function () { setTimeout(ajustarCamara, 800); }).catch(function () {});
+  }
+});
+
 (function start() {
   var F = window.Html5QrcodeSupportedFormats || {};
   var fmts = ['EAN_13', 'EAN_8', 'UPC_A', 'UPC_E', 'CODE_128', 'CODE_39', 'ITF', 'QR_CODE'].map(function (k) { return F[k]; }).filter(function (v) { return v !== undefined; });
   var msg = document.getElementById('msg');
   if (!window.Html5Qrcode) { msg.textContent = '⚠️ No se pudo cargar el lector. Digite el código.'; return; }
   qr = new Html5Qrcode('reader', { verbose: false, formatsToSupport: fmts.length ? fmts : undefined, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
-  qr.start({ facingMode: 'environment' }, { fps: 15, disableFlip: true }, finish, function () {})
-    .then(function () { msg.classList.add('hidden'); })
+  var cfg = {
+    fps: 20, disableFlip: true,
+    // Solo se analiza la zona del recuadro: más rápido y con menos falsos intentos.
+    qrbox: function (vw, vh) { return { width: Math.floor(vw * 0.76), height: Math.floor(vh * 0.5) }; },
+    videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] }
+  };
+  qr.start({ facingMode: 'environment' }, cfg, finish, function () {})
+    .then(function () { msg.classList.add('hidden'); ajustarCamara(); })
     .catch(function (e) {
       var n = (e && (e.name || String(e))) || '';
       msg.textContent = /NotAllowed|Permission/i.test(n)
