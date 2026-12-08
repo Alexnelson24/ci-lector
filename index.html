@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F2942">
+<title>Lector · Click Inventarios</title>
+<style>
+  :root { --navy: #0F2942; --accent: #00A8E8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--navy); color: #fff; }
+  .wrap { min-height: 100%; display: flex; flex-direction: column; align-items: center; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); gap: 14px; }
+  h1 { font-size: 18px; margin: 4px 0 0; text-align: center; }
+  .sub { font-size: 13px; opacity: .75; text-align: center; margin: 0; }
+  .cam { position: relative; width: min(100%, 420px); height: 210px; border-radius: 18px; overflow: hidden; background: #000; }
+  #reader { position: absolute; inset: 0; }
+  #reader video { width: 100% !important; height: 100% !important; object-fit: cover; }
+  #reader > div, #reader img { display: none !important; }
+  .reticle { position: absolute; left: 12%; right: 12%; top: 26%; bottom: 26%; border: 3px solid var(--accent); border-radius: 12px; box-shadow: 0 0 0 999px rgba(0,0,0,.45); pointer-events: none; }
+  .reticle i { position: absolute; left: 6px; right: 6px; height: 2px; background: #ff3b3b; box-shadow: 0 0 8px #ff3b3b; top: 50%; animation: laser 1.6s ease-in-out infinite; }
+  @keyframes laser { 0%,100% { top: 12%; } 50% { top: 88%; } }
+  .msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 16px; font-weight: 700; font-size: 14px; }
+  .ok { width: min(100%, 420px); background: #12b76a; border-radius: 14px; padding: 14px; text-align: center; font-weight: 700; font-size: 20px; letter-spacing: .5px; }
+  .manual { width: min(100%, 420px); display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; font-size: 18px; padding: 14px; border-radius: 12px; border: 0; }
+  button { font-size: 16px; font-weight: 700; padding: 14px 18px; border-radius: 12px; border: 0; background: var(--accent); color: #fff; min-height: 52px; }
+  button.ghost { background: transparent; border: 2px solid rgba(255,255,255,.35); width: min(100%, 420px); }
+  label { font-size: 13px; opacity: .8; width: min(100%, 420px); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 id="tit">Leer código de barras</h1>
+  <p class="sub">Centre el código dentro del recuadro</p>
+  <div class="cam"><div id="reader"></div><div class="reticle"><i></i></div><div class="msg" id="msg">📷 Abriendo cámara…</div></div>
+  <div id="ok" class="ok hidden"></div>
+  <label for="code">¿No lee? Digite el código</label>
+  <div class="manual"><input id="code" inputmode="numeric" autocomplete="off" placeholder="Ej. 7771234500042"><button id="use">Usar</button></div>
+  <button class="ghost" id="back">← Volver a la app</button>
+</div>
+<script src="html5-qrcode.min.js"></script>
+<script>
+'use strict';
+var qs = new URLSearchParams(location.search);
+if (qs.get('t')) document.getElementById('tit').textContent = qs.get('t');
+var qr = null, sent = false;
+
+function finish(code) {
+  code = String(code || '').trim();
+  if (!code || sent) return;
+  sent = true;
+  try { navigator.vibrate && navigator.vibrate(80); } catch (e) {}
+  var ok = document.getElementById('ok');
+  ok.textContent = '✓ ' + code; ok.classList.remove('hidden');
+  var stop = qr && qr.isScanning ? qr.stop().catch(function () {}) : Promise.resolve();
+  stop.then(function () {
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage({ type: 'ci-scan', code: code }, '*');
+      setTimeout(function () { window.close(); }, 250);
+      setTimeout(function () { ok.textContent = '✓ ' + code + ' — vuelva a la app'; }, 900);
+    } else {
+      ok.textContent = '✓ ' + code + ' (cópielo y vuelva a la app)';
+      try { navigator.clipboard && navigator.clipboard.writeText(code); } catch (e) {}
+    }
+  });
+}
+
+document.getElementById('use').onclick = function () {
+  var v = document.getElementById('code').value.trim();
+  if (v) finish(v); else document.getElementById('code').focus();
+};
+document.getElementById('code').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('use').click(); } };
+document.getElementById('back').onclick = function () {
+  if (window.opener && !window.opener.closed) window.opener.postMessage({ type: 'ci-scan-cancel' }, '*');
+  window.close();
+};
+
+(function start() {
+  var F = window.Html5QrcodeSupportedFormats || {};
+  var fmts = ['EAN_13', 'EAN_8', 'UPC_A', 'UPC_E', 'CODE_128', 'CODE_39', 'ITF', 'QR_CODE'].map(function (k) { return F[k]; }).filter(function (v) { return v !== undefined; });
+  var msg = document.getElementById('msg');
+  if (!window.Html5Qrcode) { msg.textContent = '⚠️ No se pudo cargar el lector. Digite el código.'; return; }
+  qr = new Html5Qrcode('reader', { verbose: false, formatsToSupport: fmts.length ? fmts : undefined, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+  qr.start({ facingMode: 'environment' }, { fps: 15, disableFlip: true }, finish, function () {})
+    .then(function () { msg.classList.add('hidden'); })
+    .catch(function (e) {
+      var n = (e && (e.name || String(e))) || '';
+      msg.textContent = /NotAllowed|Permission/i.test(n)
+        ? '⚠️ Permita la cámara: toque el candado de la barra de direcciones → Permisos → Cámara.'
+        : '⚠️ No se pudo abrir la cámara. Digite el código abajo.';
+    });
+})();
+</script>
+</body>
+</html>
